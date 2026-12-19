@@ -58,7 +58,7 @@ export default {
       };
       reply = await source.dispatch(input, headers.get("user-agent") ?? "");
       if (env.AOF_API_KEY && reply.Event?.escalated && !headers.has("cf-worker")) {
-        ctx.waitUntil(submit(env.AOF_API_KEY, ip, reply.Event, "aof-cloudflare"));
+        ctx.waitUntil(submit(env.AOF_API_KEY, ip, reply.Event, "aof-cloudflare", fetch, env.SOURCES));
       }
       delete reply.Event;
     }
