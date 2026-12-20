@@ -42,7 +42,7 @@ export function publicAddress(input) {
 
 // Never pass request headers, target details or unverified product claims through.
 export function reportFor(input, event, sensor) {
-  if (event?.qualified!==true || !event.escalated || event.level!=="alert" || event.score!==90) return;
+  if (event?.local_only || event?.shadow_candidate || event?.shadow_confirmed || event?.qualified!==true || !event.escalated || event.level!=="alert" || event.score!==90) return;
   const value = publicAddress(input);
   if (!value || isCrawler(value)) return;
   return {

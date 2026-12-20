@@ -6,6 +6,12 @@ import { publicAddress, reportFor, submit, held } from "../worker/tracker.js";
 const event = {level:"alert", qualified:true, score:90, escalated:true, time:1767225600,
   unverified_product:"untrusted", source:"private"};
 const key = "aof_"+"a".repeat(64);
+test("local evidence cannot be converted into reports",()=>{
+  for(const fields of [{local_only:true},{shadow_candidate:true},{shadow_confirmed:true}]){
+    assert.equal(reportFor("1.1.1.1",{...event,...fields},"test"),undefined);
+  }
+});
+
 test("only first alerts for a public IP qualify", () => {
   for (const ip of ["","invalid","10.0.0.1","192.0.2.1","198.18.2.1","::ffff:127.0.0.1",
     "100.64.0.1","224.0.0.1","::1","fc00::1","2001:db8::1","fe80::1","2a06:98c0:3600::103"]) {

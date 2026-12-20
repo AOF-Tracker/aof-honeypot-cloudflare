@@ -1,6 +1,6 @@
 // Exercise the actual Wrangler bundle. Miniflare captures every outbound request.
 import { Miniflare, Response, convertV4MiniflareOptions } from "miniflare";
-import { readFileSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { setTimeout as pause } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
@@ -15,7 +15,7 @@ const build=mode=>new Miniflare(convertV4MiniflareOptions({
     ...readdirSync(folder).filter(f=>f.endsWith("-site.wasm"))
       .map(f=>({type:"CompiledWasm",path:folder+f}))],
   durableObjects:{SOURCES:{className:"Source",useSQLite:true}},
-  bindings:{AOF_MODE:mode,AOF_API_KEY:key,AOF_SECRET:randomBytes(32).toString("hex"),AOF_SITE:"1"},
+  bindings:{AOF_MODE:mode,AOF_EXCLUDE_CIDRS:"8.8.8.0/24",AOF_API_KEY:key,AOF_SECRET:randomBytes(32).toString("hex"),AOF_SITE:"1"},
   outboundService:async req=>{
     posts.push({method:req.method,url:req.url,auth:req.headers.get("authorization"),body:await req.json()});
     return new Response("{}",{status:202});
@@ -32,12 +32,13 @@ async function request(path,status=200,method="GET",peer=ip,extra={}){
   const text = await res.text();
   assert.equal(res.status,status,path+" "+text.slice(0,100));
   assert(!text.includes(key) && !text.includes("escalated") && !text.includes("hunt-only"));
+  assert.doesNotMatch(text, /shadow_candidate|shadow_confirmed|joined_evidence|evidence_mismatch/);
   return text;
 }
 
-async function exercise(peer,headers,finish=true) {
+async function exercise(peer,headers,finish=true,keepCookie=true) {
   const home=await request("/",200,"GET",peer,headers);
-  const h={...headers,Cookie:cookie};
+  const h=keepCookie ? {...headers,Cookie:cookie} : headers;
   const path=home.match(/href="(\/archive\/[^"]+)"/)[1];
   const bundle=home.match(/src="(\/assets\/[^"]+\.js)"/)[1];
   await request(path,200,"HEAD",peer,h);
@@ -52,15 +53,19 @@ async function exercise(peer,headers,finish=true) {
   await request(pathToPreview,403,"POST",peer,{...h,"X-Catalog-Token":"invalid"});
   const next=JSON.parse(await request(pathToPreview,200,"POST",peer,auth));
   assert.equal(next.access,"operator-only");
+  assert.equal(next.archive,path);
+  assert.equal(next.tokenHeader,"X-Catalog-Token");
+  assert.equal(next.recordHeader,"X-Record-ID");
+  assert(!JSON.stringify(next).includes(record) && !JSON.stringify(next).includes(token));
   await request(next.export,403,"POST",peer,{...auth,"X-Record-ID":"wrong"});
   if(!finish) return;
-  for(let i=0;i<2;i++){
-    await request(next.export,403,"POST",peer,{...auth,"X-Record-ID":record});
-  }
+  // Concurrent duplicate submissions must yield a single decision.
+  await Promise.all([1,2].map(()=>request(next.export,403,"POST",peer,{...auth,"X-Record-ID":record})));
 }
 try {
   for(let i=0;i<18;i++) await request("/missing-"+i,404);
   await exercise("9.9.9.9",{"User-Agent":"artex-enrich/1.0"},false);
+  await exercise("8.8.8.8",{});
   await exercise("157.55.39.1",{"User-Agent":"Mozilla/5.0"});
   await exercise("8.8.4.4",{"cf-worker":"fixture.example"});
   await pause(80);
@@ -70,7 +75,11 @@ try {
   assert.equal(posts.length,1);
   await mf.dispose();
   mf=build("shadow");
+  await exercise("8.8.8.8",{});
+  await exercise("9.9.9.9",{},false);
   await exercise(ip,{"User-Agent":"Mozilla/5.0"});
+  await exercise("1.0.0.1",{},true,false);
+  await exercise("8.8.8.8",{},true,false);
   await pause(80);
   assert.equal(posts.length,1);
   const post=posts[0];

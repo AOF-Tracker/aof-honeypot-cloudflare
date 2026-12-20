@@ -17,7 +17,7 @@ export class Source extends DurableObject {
     const env = this.env;
     const storage = this.ctx.storage;
     const previous = await storage.get("state.v1");
-    const result = go(JSON.stringify({...input, Peer:this.ctx.id.toString()}),
+    const result = go(JSON.stringify({...input, Peer:this.ctx.id.toString(), Shadow:env.AOF_MODE==="shadow"}),
       env.AOF_SECRET ?? "", env.AOF_SITES ?? "", env.AOF_SITE ?? "",
       env.AOF_ROTATE_HOURS ?? "", JSON.stringify(previous?.State ?? {}), agent);
     if (!result) throw new Error("Unable to initialize the site. Check its configuration.");
@@ -60,7 +60,7 @@ export default {
         Prefetch:/prefetch/i.test([headers.get("sec-purpose"),headers.get("purpose")].join(" "))
       };
       reply = await source.dispatch(input, headers.get("user-agent") ?? "");
-      if (enabled(env) && reply.Event?.qualified && !headers.has("cf-worker")) {
+      if (enabled(env) && reply.Event?.qualified && !input.Excluded) {
         ctx.waitUntil(submit(env.AOF_API_KEY, ip, reply.Event, "aof-cloudflare", fetch, env.SOURCES));
       }
       delete reply.Event;

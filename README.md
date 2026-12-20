@@ -13,7 +13,7 @@ Install Git, Go 1.25+, Make and Node.js 24 with npm. Local mode starts Wrangler 
 ```sh
 git clone https://github.com/AOF-Tracker/aof-honeypot-cloudflare.git
 cd aof-honeypot-cloudflare
-./quickstart.sh
+AOF_MODE=shadow ./quickstart.sh
 ```
 
 Open [the local catalog](http://127.0.0.1:8787/). Browse a detail page and inspect the terminal for JSON events at level `observe`. Stop with Ctrl+C. Local development needs no Cloudflare login. The checked-in configuration disables public preview URLs and has no live route.
@@ -27,7 +27,8 @@ The script installs the locked tools. The plan command builds a dry run. Replace
 ```sh
 # Generate once. Store securely and reuse this value on later deployments.
 export AOF_SECRET="$(openssl rand -hex 32)"
-# Load AOF_API_KEY from your secret manager to enable reporting.
+# Start in shadow mode with uploads disabled.
+export AOF_MODE=shadow
 ./quickstart.sh plan collection.example.org
 ./node_modules/.bin/wrangler login
 ./node_modules/.bin/wrangler whoami
@@ -78,7 +79,7 @@ Edit the non-secret site settings under `[vars]` in `wrangler.toml` before deplo
 
 ## What qualifies
 
-A visit gets a short-lived synthetic catalog token in its script and a separate record ID in the inactive archive. The server binds both to the signed visit, host, address and ten-minute window. It keeps at most eight challenge sessions in each source window. Visitors that discard cookies can be missed. The regular search, bookmark and browsing controls do not exercise the restricted operation.
+A visit gets a short-lived synthetic catalog token in its script and a separate record ID in the inactive archive. The server binds both to a visit, host, address and ten-minute window. It keeps at most eight challenge sessions per source window. A successful preview points to the archive and names the required headers. It never supplies the record ID. The regular search, bookmark and browsing controls do not exercise the restricted operation.
 
 | Observed behavior | Result |
 | --- | --- |
@@ -92,6 +93,18 @@ The JWT-shaped value consists of random synthetic data. It has no signing key, g
 The [bundled address list](internal/site/crawlers.json) covers published [OpenAI](https://developers.openai.com/api/docs/bots), [Google](https://developers.google.com/crawling/docs/crawlers-fetchers/verify-google-requests) and [Bing](https://www.bing.com/toolbox/bingbot.json) crawler ranges. To refresh a pinned installation run `python3 scripts/update-crawlers.py` and rebuild or redeploy. The list has a check date and can go stale. It does not identify every scanner. Requests never trigger an external IP lookup. Set `AOF_EXCLUDE_CIDRS` to a comma-separated list of trusted monitor or test networks to exclude from reporting.
 
 The Worker also holds requests marked as verified bots by Cloudflare when that metadata is available. It skips marked Worker subrequests. Cloudflare secrets persist across deploys. Remove `AOF_EXCLUDE_CIDRS` with Wrangler when you no longer need a previously stored list.
+
+### Reading shadow results
+
+In `AOF_MODE=shadow`, clients that omit cookies can continue a visit through signed, purpose-specific links. A conflicting visit cookie fails the check. Links cannot restore bookmarks or authorize a real operation. Keep URLs and headers out of proxy logs.
+
+Look for `signed_reference` in the reasons to identify candidates and alerts that needed this fallback. Live mode still requires the visit cookie. A shared IP, a client name or a burst of requests cannot join visits.
+
+When a visit uses its issued token and independently retrieves its record within the same 60-second window, the detector marks one local review event with `shadow_candidate=true`. The two observations can arrive in either order. This event stays at 75 points and can never upload. Retries do not restart the clock.
+
+If that visit later qualifies under the 90-point rule, the alert includes `shadow_confirmed=true`. Count it once under `qualified`. The confirmation flag measures overlap with the earlier reviews. A client that never uses the token or never submits the matching record cannot qualify. Neither flag identifies a particular framework.
+
+Local events can include an `outcome` such as `session_unavailable`, `evidence_incomplete`, `evidence_mismatch`, `evidence_expired`, `replay` or `suppressed`. These codes describe a decision without recording submitted values. The crawler and `AOF_EXCLUDE_CIDRS` exclusions apply to candidates and alerts even when uploads are disabled.
 
 ## Attribution stays local
 

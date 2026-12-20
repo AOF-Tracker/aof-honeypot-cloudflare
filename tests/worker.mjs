@@ -10,7 +10,7 @@ import { setTimeout as pause } from "node:timers/promises";
 
 const scratch = await mkdtemp(join(tmpdir(),"aof-test-"));
 const settings = join(scratch, ".env");
-await writeFile(settings,"AOF_SECRET="+randomBytes(32).toString("hex")+"\nAOF_SITE=1\n",{mode:0o600});
+await writeFile(settings,"AOF_SECRET="+randomBytes(32).toString("hex")+"\nAOF_SITE=1\nAOF_MODE=shadow\n",{mode:0o600});
 const processArgs = ["dev","--local","--ip","127.0.0.1","--port","0","--inspector-port","0",
   "--env-file",settings,"--persist-to",scratch];
 const worker = spawn("./node_modules/.bin/wrangler", processArgs, {
@@ -28,7 +28,7 @@ async function waitUntil(fn) {
   throw new Error("Local Worker check timed out. Check Wrangler dev startup and event output.");
 }
 function events() {
-  return logs.split("\n").filter(line=>line.startsWith('{"time":') && line.endsWith("}")).map(line=>JSON.parse(line));
+  return logs.split("\n").filter(line=>line.startsWith("{") && line.includes('"score":') && line.endsWith("}")).map(line=>JSON.parse(line));
 }
 try {
   const address = /Ready on (http:\/\/127\.0\.0\.1:\d+)/;
@@ -54,6 +54,8 @@ try {
   await waitUntil(()=>events().length>=18);
   assert.deepEqual(events().filter(e=>e.escalated).map(e=>e.level),["review"]);
   assert.equal(new Set(events().map(e=>e.source)).size,1);
+  assert(events().some(e=>e.outcome==="record_observed"));
+  assert(events().every(e=>!e.qualified && !e.shadow_candidate));
   console.log("Worker passed persistence, repeated-path, prefetch, HEAD and linked-reference checks.");
 } finally {
   if (worker.exitCode===null){
