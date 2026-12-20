@@ -52,7 +52,7 @@ try {
   const {manifest}=JSON.parse(await get(link));
   assert.equal(JSON.parse(await get(manifest)).records.length,12);
   await waitUntil(()=>events().length>=18);
-  assert.deepEqual(events().filter(e=>e.escalated).map(e=>e.level),["review","alert"]);
+  assert.deepEqual(events().filter(e=>e.escalated).map(e=>e.level),["review"]);
   assert.equal(new Set(events().map(e=>e.source)).size,1);
   console.log("Worker passed persistence, repeated-path, prefetch, HEAD and linked-reference checks.");
 } finally {

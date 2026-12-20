@@ -16,3 +16,5 @@
 .DS_Store
 /worker/site.wasm
 /worker/wasm_exec.js
+__pycache__/
+*.pyc

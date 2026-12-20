@@ -35,6 +35,7 @@ func run(_ js.Value, args []js.Value) any {
 			return nil
 		}
 		req.Time = site.Now()
+		req.Agent = args[6].String()
 		reply := app.Handle(req, &s)
 		site.Attribute(reply.Event, args[6].String())
 		res = result{&reply, &s, (s.Started + site.Window) * 1000}

@@ -1,4 +1,4 @@
-import { submit } from "./tracker.js";
+import { submit, held, enabled } from "./tracker.js";
 import { DurableObject } from "cloudflare:workers";
 import "./wasm_exec.js";
 import module from "./site.wasm";
@@ -25,6 +25,7 @@ export class Source extends DurableObject {
     const writes = [storage.put("state.v1", {State,Expires})];
     if (previous?.Expires !== Expires) writes.push(storage.setAlarm(Expires));
     await Promise.all(writes);
+    if (Reply.Event?.qualified && !enabled(env)) Reply.Event.local_only=true;
     console.log(JSON.stringify(Reply.Event));
     return Reply;
   }
@@ -52,12 +53,14 @@ export default {
       if (!ip) return new Response("Address unavailable", {status:503});
       const source = env.SOURCES.get(env.SOURCES.idFromName(u.host+"|"+ip));
       const input = {
-        Method, Path, Host:u.host, Query:u.search.slice(1), Secure:u.protocol==="https:",
+        Method, Path, Host:u.host,
+        Excluded: held(request,env,ip),
+        Canary: headers.get("x-catalog-token") ?? "", Record: headers.get("x-record-id") ?? "", Query:u.search.slice(1), Secure:u.protocol==="https:",
         Cookie:headers.get("cookie")?.match(/(?:^|;\s*)visit=([^;]*)/)?.[1] ?? "",
         Prefetch:/prefetch/i.test([headers.get("sec-purpose"),headers.get("purpose")].join(" "))
       };
       reply = await source.dispatch(input, headers.get("user-agent") ?? "");
-      if (env.AOF_API_KEY && reply.Event?.escalated && !headers.has("cf-worker")) {
+      if (enabled(env) && reply.Event?.qualified && !headers.has("cf-worker")) {
         ctx.waitUntil(submit(env.AOF_API_KEY, ip, reply.Event, "aof-cloudflare", fetch, env.SOURCES));
       }
       delete reply.Event;
