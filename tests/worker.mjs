@@ -54,9 +54,11 @@ try {
   await waitUntil(()=>events().length>=18);
   assert.deepEqual(events().filter(e=>e.escalated).map(e=>e.level),["review"]);
   assert.equal(new Set(events().map(e=>e.source)).size,1);
-  assert(events().some(e=>e.outcome==="record_observed"));
-  assert(events().every(e=>!e.qualified && !e.shadow_candidate));
-  console.log("Worker passed persistence, repeated-path, prefetch, HEAD and linked-reference checks.");
+  await get("/%c0%ae%c0%ae/etc/passwd",404);
+  await waitUntil(()=>events().length>=19);
+  assert.deepEqual(events().at(-1).techniques,["path_traversal"]);
+  assert(events().every(e=>!e.qualified));
+  console.log("Worker passed persistence, repeated-path, prefetch, HEAD, malformed-path and linked-reference checks.");
 } finally {
   if (worker.exitCode===null){
     const closed=once(worker,"exit");

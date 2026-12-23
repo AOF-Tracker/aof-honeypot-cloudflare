@@ -35,10 +35,8 @@ func run(_ js.Value, args []js.Value) any {
 			return nil
 		}
 		req.Time = site.Now()
-		req.Agent = args[6].String()
 		reply := app.Handle(req, &s)
-		site.Attribute(reply.Event, args[6].String())
-		res = result{&reply, &s, (s.Started + site.Window) * 1000}
+		res = result{&reply, &s, min(s.Last+site.Idle, s.Started+site.Life) * 1000}
 	}
 	b, err := json.Marshal(res)
 	if err != nil {

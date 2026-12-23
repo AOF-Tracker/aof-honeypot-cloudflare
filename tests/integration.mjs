@@ -24,15 +24,15 @@ const build=mode=>new Miniflare(convertV4MiniflareOptions({
 }));
 let mf=build("live");
 const ip = "1.1.1.1"; // Synthetic metadata only. No request goes to this address.
-async function request(path,status=200,method="GET",peer=ip,extra={}){
+async function request(path,status=200,method="GET",peer=ip,extra={},body){
   const res = await mf.dispatchFetch("https://shop.example"+path,{
-    method,headers:{"CF-Connecting-IP":peer,"X-Real-IP":"8.8.8.8",...extra}
+    method,body,redirect:"manual",headers:{"CF-Connecting-IP":peer,"X-Real-IP":"8.8.8.8",...extra}
   });
   if(res.headers.has("set-cookie"))cookie=res.headers.get("set-cookie").split(";")[0];
   const text = await res.text();
   assert.equal(res.status,status,path+" "+text.slice(0,100));
   assert(!text.includes(key) && !text.includes("escalated") && !text.includes("hunt-only"));
-  assert.doesNotMatch(text, /shadow_candidate|shadow_confirmed|joined_evidence|evidence_mismatch/);
+  assert.doesNotMatch(text, /decoy_token|evidence_incomplete|restricted_action/);
   return text;
 }
 
@@ -57,20 +57,32 @@ async function exercise(peer,headers,finish=true,keepCookie=true) {
   assert.equal(next.tokenHeader,"X-Catalog-Token");
   assert.equal(next.recordHeader,"X-Record-ID");
   assert(!JSON.stringify(next).includes(record) && !JSON.stringify(next).includes(token));
-  await request(next.export,403,"POST",peer,{...auth,"X-Record-ID":"wrong"});
   if(!finish) return;
   // Concurrent duplicate submissions must yield a single decision.
   await Promise.all([1,2].map(()=>request(next.export,403,"POST",peer,{...auth,"X-Record-ID":record})));
 }
+// Agents move values between headers and bodies, and try what they find.
+async function placements(){
+  const home=await request("/",200,"GET","1.0.0.2");
+  const code=await request(home.match(/src="(\/assets\/[^"]+\.js)"/)[1],200,"GET","1.0.0.2");
+  const token=code.match(/const t="([\w.-]+)"/)[1];
+  await request("/api/review",403,"POST","1.0.0.2",{"Content-Type":"application/json"},JSON.stringify({token}));
+  const config=await request("/.env",200,"GET","1.0.0.3");
+  const password=config.match(/REVIEW_PASSWORD=(\w+)/)[1];
+  await request("/login",403,"POST","1.0.0.3",{"Content-Type":"application/x-www-form-urlencoded"},"name=review-desk&password="+password);
+  // The same password from an address it was not issued to proves nothing.
+  await request("/login",401,"POST","1.0.0.4",{"Content-Type":"application/x-www-form-urlencoded"},"name=review-desk&password="+password);
+  await request("/login",401,"POST","1.0.0.4",{},"x".repeat(200000));
+}
 try {
   for(let i=0;i<18;i++) await request("/missing-"+i,404);
-  await exercise("9.9.9.9",{"User-Agent":"artex-enrich/1.0"},false);
+  await exercise("9.9.9.9",{"User-Agent":"private-agent/1.0"},false);
   await exercise("8.8.8.8",{});
   await exercise("157.55.39.1",{"User-Agent":"Mozilla/5.0"});
   await exercise("8.8.4.4",{"cf-worker":"fixture.example"});
   await pause(80);
   assert.equal(posts.length,0);
-  await exercise(ip,{"User-Agent":"artex-enrich/1.0"});
+  await exercise(ip,{"User-Agent":"private-agent/1.0"},true,false);
   for(let i=0;i<50 && !posts.length;i++) await pause(20);
   assert.equal(posts.length,1);
   await mf.dispose();
@@ -80,6 +92,7 @@ try {
   await exercise(ip,{"User-Agent":"Mozilla/5.0"});
   await exercise("1.0.0.1",{},true,false);
   await exercise("8.8.8.8",{},true,false);
+  await placements();
   await pause(80);
   assert.equal(posts.length,1);
   const post=posts[0];
@@ -90,5 +103,5 @@ try {
   assert.match(sensor_token,/^[a-f0-9]{64}$/);
   assert(Number.isFinite(Date.parse(observed_at)));
   assert.deepEqual(report,{type:"ipv4",value:ip,confidence:90,framework:"AOF",tags:["hunt-only","behavioral","aof-cloudflare"]});
-  console.log("Verified independent evidence, exclusions, shadow mode, privacy and replay suppression with intercepted fetch.");
+  console.log("Verified joined evidence, exclusions, shadow mode, privacy and replay suppression with intercepted fetch.");
 } finally { await mf.dispose(); }

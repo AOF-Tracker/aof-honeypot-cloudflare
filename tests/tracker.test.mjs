@@ -4,10 +4,10 @@ import { publicAddress, reportFor, submit, held } from "../worker/tracker.js";
 
 // These resolver addresses are pure inputs. The fake fetch never contacts a service.
 const event = {level:"alert", qualified:true, score:90, escalated:true, time:1767225600,
-  unverified_product:"untrusted", source:"private"};
+  techniques:["sql_injection"], source:"private"};
 const key = "aof_"+"a".repeat(64);
 test("local evidence cannot be converted into reports",()=>{
-  for(const fields of [{local_only:true},{shadow_candidate:true},{shadow_confirmed:true}]){
+  for(const fields of [{local_only:true},{qualified:false},{level:"review"}]){
     assert.equal(reportFor("1.1.1.1",{...event,...fields},"test"),undefined);
   }
 });
@@ -19,7 +19,7 @@ test("only first alerts for a public IP qualify", () => {
   }
   assert.equal(reportFor("1.1.1.1",{...event,qualified:false},"test"),undefined);
   assert.equal(reportFor("157.55.39.1",event,"test"),undefined);
-  assert.deepEqual(reportFor("1.1.1.1",{...event,behavior:"different",unverified_product:"artex"},"test"),reportFor("1.1.1.1",event,"test"));
+  assert.deepEqual(reportFor("1.1.1.1",{...event,reasons:["different"],techniques:[]},"test"),reportFor("1.1.1.1",event,"test"));
   assert.equal(reportFor("1.1.1.1",{...event,escalated:false},"test"),undefined);
   assert.equal(reportFor("1.1.1.1",{...event,level:"review",score:35},"test"),undefined);
   assert.equal(reportFor("2606:4700:4700::1111",event,"test").type,"ipv6");
@@ -48,7 +48,7 @@ test("hold verified bots and operator networks without trusting browser assertio
   const request={headers:new Headers(),cf:{botManagement:{verifiedBot:true}}};
   assert(held(request,{},"1.1.1.1"));
   request.cf={};
-  request.headers.set("User-Agent","artex-enrich/1.0");
+  request.headers.set("User-Agent","private-agent/1.0");
   assert(!held(request,{},"1.1.1.1"));
   assert(held(request,{AOF_EXCLUDE_CIDRS:"1.1.1.0/24"},"1.1.1.1"));
   assert(held(request,{AOF_EXCLUDE_CIDRS:"broken"},"1.1.1.1"));
