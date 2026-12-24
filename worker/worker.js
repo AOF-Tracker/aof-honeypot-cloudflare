@@ -1,4 +1,5 @@
 import { submit, held, enabled } from "./tracker.js";
+import { eventFor, observe, sourceId } from "./fingerprint.js";
 import { DurableObject } from "cloudflare:workers";
 import "./wasm_exec.js";
 import module from "./site.wasm";
@@ -41,7 +42,12 @@ async function prefix(request) {
   return text.slice(0, limit);
 }
 
+// The Go runtime takes longer to start than a free plan allows a Worker to
+// run. Only this object, which has a far higher limit, may call go().
 export class Source extends DurableObject {
+  asset(input) {
+    return go(JSON.stringify(input))?.Reply;
+  }
   async dispatch(input) {
     const env = this.env;
     const storage = this.ctx.storage;
@@ -76,24 +82,27 @@ export default {
     try { Path = decodeURIComponent(u.pathname); }
     catch { Path = u.pathname; } // Malformed escapes are worth recording too.
     const Method = request.method;
+    const ip = headers.get("cf-connecting-ip");
+    const excluded = held(request,env,ip);
+    const source = excluded ? undefined : await sourceId(env,ip);
+    if (source) ctx.waitUntil(observe(env,source,[eventFor(request)]));
+    if (!ip) return new Response("Address unavailable", {status:503});
+    const visitor = env.SOURCES.get(env.SOURCES.idFromName(u.host+"|"+ip));
     let reply;
     if (Path.startsWith("/images/") || Path.startsWith("/favicon.") || Path === "/assets/site.css")
-      reply = go(JSON.stringify({Method,Path}))?.Reply;
+      reply = await visitor.asset({Method,Path});
     if (!reply) {
-      const ip = headers.get("cf-connecting-ip");
-      if (!ip) return new Response("Address unavailable", {status:503});
-      const source = env.SOURCES.get(env.SOURCES.idFromName(u.host+"|"+ip));
       const input = {
         Method, Path, Host:u.host,
-        Excluded: held(request,env,ip),
+        Excluded: excluded,
         Headers:submitted(headers), Body:await prefix(request),
         Query:u.search.slice(1), Secure:u.protocol==="https:",
         Cookie:headers.get("cookie")?.match(/(?:^|;\s*)visit=([^;]*)/)?.[1] ?? "",
         Prefetch:/prefetch/i.test([headers.get("sec-purpose"),headers.get("purpose")].join(" "))
       };
-      reply = await source.dispatch(input);
-      if (enabled(env) && reply.Event?.qualified && !input.Excluded) {
-        ctx.waitUntil(submit(env.AOF_API_KEY, ip, reply.Event, "aof-cloudflare", fetch, env.SOURCES));
+      reply = await visitor.dispatch(input);
+      if (enabled(env) && reply.Event?.qualified && !excluded) {
+        ctx.waitUntil(submit(env.AOF_API_KEY, ip, reply.Event, "aof-cloudflare", fetch, env.SOURCES, source));
       }
       delete reply.Event;
     }

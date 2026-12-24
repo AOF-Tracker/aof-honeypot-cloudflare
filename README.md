@@ -6,7 +6,13 @@ Serve a standalone decoy on a **dedicated hostname** without running a Linux ser
 
 **Try it privately.** Set `AOF_MODE=shadow` before starting or deploying. This runs the complete detector with uploads disabled, even if a key is present. Without a key, events stay with your collector. See [what qualifies](#what-qualifies) before turning on sharing.
 
-## Quickstart
+## Install
+
+[Register](https://aoftracker.org/#access), verify your email and wait for approval. Then log in and open [Honeypots](https://aoftracker.org/honeypot). Under **Cloudflare Worker**, select **Set up with Cloudflare**, choose a domain and a new hostname such as `portal.example.org`.
+
+Cloudflare asks you once to approve access. AOF Tracker uses that access to create the Worker, then revokes it and never stores it. The hostname, certificate, key, reporting and [framework identification](#framework-identification) are set up for you. A hostname that is already in use is refused. Run the setup again with the same hostname to upgrade. To remove the honeypot, delete its `aof-honeypot` Worker in Cloudflare, then its key on the Honeypots page.
+
+## Run from source
 
 Install Git, Go 1.25+, Make and Node.js 24 with npm. Local mode starts Wrangler on loopback with an ephemeral signing secret.
 
@@ -46,7 +52,7 @@ Use `./node_modules/.bin/wrangler tail` to check events. The Worker uses [CF-Con
 
 Set `AOF_MODE=live` and supply `AOF_API_KEY` to publish qualifying alerts. A configured key defaults to live sharing when the mode is unset. Restart or redeploy to change modes. Shadow events stay local and never enter a replay queue. Check the active mode after a redeploy.
 
-The server sends `POST https://aoftracker.org/api/v1/reports` with bearer authentication. Each observation includes the IP and its type, UTC observation time, detector score as confidence, generic framework `AOF` and tags `behavioral`, `hunt-only` and `aof-cloudflare`. The payload omits the host site, request path, cookies, user agent, submitted values and visitor identifiers. The IP itself is shared, so confirm that your deployment allows this before setting the key.
+The server sends `POST https://aoftracker.org/api/v1/reports` with bearer authentication. Each observation includes the IP and its type, UTC observation time, detector score as confidence, framework `AOF` and tags `behavioral`, `hunt-only` and `aof-cloudflare`. It also carries the keyed hash described in [framework identification](#framework-identification). The report omits the host site, request path, cookies, user agent and submitted values. The IP itself is shared, so confirm that your deployment allows this before setting the key.
 
 HTTP 202 confirms that AOF Tracker processed the batch. Valid reports publish immediately. Each sensor contributes one sighting per IP in each ten-minute UTC window. Repeat alerts extend the time range. New unique indicators may also appear in the public aoftracker.org VirusTotal collection and LevelBlue OTX pulse. Enable uploads only for observations you can share publicly.
 
@@ -125,7 +131,17 @@ Each JSON event has a `source` that groups one address for up to four hours, or 
 
 Events never contain addresses, submitted values, paths or user agents. In `AOF_MODE=shadow` the detector makes the same decisions and marks alerts `local_only=true`. Exclusions apply in both modes.
 
-This collector detects. It does not identify which framework or product sent a request, and public reports use the generic `AOF` label.
+## Framework identification
+
+In live mode the sensor also sends a summary of every request to AOF Tracker's fingerprint service, which compares it with known frameworks. A report starts with the generic `AOF` label and gets a framework's name only when the match is **confirmed**. Most sources are never named.
+
+| Sent | Never sent |
+| --- | --- |
+| Time, hostname, method and path | IP address |
+| Header names, and the values of `User-Agent`, `Accept`, `Accept-Encoding`, `Accept-Language`, `Content-Type`, `Sec-Fetch-Mode` and `Sec-Fetch-Dest` | Query strings, cookies, credentials and every other header value |
+| A hash of the TLS cipher list | Request and response bodies |
+
+Each address is replaced by a keyed hash that only your API key can produce. The service deletes the summary within about an hour and keeps the name of a confirmed match. Set `AOF_FINGERPRINT_ENABLED=0` to turn this off. Alerts work the same without it. Shadow mode sends nothing.
 
 ## Development
 

@@ -9,7 +9,7 @@ worker:
 build: worker
 check: test worker
 	GOOS=js GOARCH=wasm go vet ./cmd/edge
-	node --test tests/tracker.test.mjs
+	node --test tests/tracker.test.mjs tests/fingerprint.test.mjs
 	node tests/worker.mjs
 	WRANGLER_SEND_METRICS=false ./node_modules/.bin/wrangler deploy --dry-run --outdir dist/worker
 	node tests/decisions.mjs

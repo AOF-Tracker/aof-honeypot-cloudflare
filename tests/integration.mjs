@@ -3,11 +3,12 @@ import { Miniflare, Response, convertV4MiniflareOptions } from "miniflare";
 import { readdirSync } from "node:fs";
 import assert from "node:assert/strict";
 import { setTimeout as pause } from "node:timers/promises";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
+import { zstdDecompressSync } from "node:zlib";
 
 const folder = "dist/worker/";
 const key = "aof_"+randomBytes(32).toString("hex");
-const posts = [];
+const posts = [], uploads = [];
 let cookie="";
 const build=mode=>new Miniflare(convertV4MiniflareOptions({
   cf:false, workers:[{name:"sensor",modulesRoot: folder, compatibilityDate:"2026-06-01",
@@ -17,6 +18,11 @@ const build=mode=>new Miniflare(convertV4MiniflareOptions({
   durableObjects:{SOURCES:{className:"Source",useSQLite:true}},
   bindings:{AOF_MODE:mode,AOF_EXCLUDE_CIDRS:"8.8.8.0/24",AOF_API_KEY:key,AOF_SECRET:randomBytes(32).toString("hex"),AOF_SITE:"1"},
   outboundService:async req=>{
+    if(req.url.startsWith("https://fingerprint.aoftracker.org/v1/sessions/")){
+      const text=zstdDecompressSync(Buffer.from(await req.arrayBuffer())).toString();
+      uploads.push({source:req.url.split("/")[5].split(".")[0],auth:req.headers.get("authorization"),text});
+      return Response.json({stop:false});
+    }
     posts.push({method:req.method,url:req.url,auth:req.headers.get("authorization"),body:await req.json()});
     return new Response("{}",{status:202});
   }
@@ -85,6 +91,15 @@ try {
   await exercise(ip,{"User-Agent":"private-agent/1.0"},true,false);
   for(let i=0;i<50 && !posts.length;i++) await pause(20);
   assert.equal(posts.length,1);
+  // Every request is fingerprinted except those from excluded addresses.
+  await pause(1300);
+  const sourceOf=peer=>createHmac("sha256",key).update("aof-source|"+peer).digest("hex").slice(0,32);
+  assert.deepEqual([...new Set(uploads.map(u=>u.source))].sort(),[ip,"9.9.9.9"].map(sourceOf).sort());
+  assert(uploads.every(u=>u.auth==="Bearer "+key));
+  const sent=uploads.map(u=>u.text).join("");
+  assert(sent.includes("/missing-17") && sent.includes("private-agent/1.0"));
+  assert(!sent.includes(ip) && !sent.includes(key) && !sent.includes("visit="));
+  uploads.length=0;
   await mf.dispose();
   mf=build("shadow");
   await exercise("8.8.8.8",{});
@@ -93,7 +108,8 @@ try {
   await exercise("1.0.0.1",{},true,false);
   await exercise("8.8.8.8",{},true,false);
   await placements();
-  await pause(80);
+  await pause(1300);
+  assert.equal(uploads.length,0);
   assert.equal(posts.length,1);
   const post=posts[0];
   assert.equal(post.method,"POST");
@@ -102,6 +118,6 @@ try {
   const {observed_at,sensor_token,...report}=post.body.reports[0];
   assert.match(sensor_token,/^[a-f0-9]{64}$/);
   assert(Number.isFinite(Date.parse(observed_at)));
-  assert.deepEqual(report,{type:"ipv4",value:ip,confidence:90,framework:"AOF",tags:["hunt-only","behavioral","aof-cloudflare"]});
+  assert.deepEqual(report,{type:"ipv4",value:ip,source_id:sourceOf(ip),confidence:90,framework:"AOF",tags:["hunt-only","behavioral","aof-cloudflare"]});
   console.log("Verified joined evidence, exclusions, shadow mode, privacy and replay suppression with intercepted fetch.");
 } finally { await mf.dispose(); }
